@@ -52,8 +52,16 @@ class EEVHandbetriebSwitch(AvarmaEntity, SwitchEntity):
 
     async def async_turn_on(self, **kwargs) -> None:
         position = self.coordinator.u(4376)
+
         if position is None:
-            raise HomeAssistantError("Aktuelle EEV-Position ist nicht verfügbar.")
+            raise HomeAssistantError(
+                "Aktuelle EEV-Position ist nicht verfügbar."
+            )
+
+        if not 90 <= position <= 200:
+            raise HomeAssistantError(
+                f"EEV-Position {position} liegt außerhalb des erlaubten Bereichs (90–200)."
+            )
 
         await self.coordinator.async_write(6663, position)
         await self.coordinator.async_write(6662, 1)
