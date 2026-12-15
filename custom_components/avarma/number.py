@@ -7,6 +7,7 @@ from homeassistant.components.number import NumberEntity, NumberMode
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from homeassistant.util import slugify
@@ -171,10 +172,40 @@ def _uz_numbers(c) -> list:
         ents.append(UebergangNumber(c, f"normal_{key}", f"Normalwert P{p} {name}", pmin, pmax, f, unit, "mdi:home-thermometer-outline"))
     return ents
 
+class EEVManualNumber(AvarmaEntity, NumberEntity):
+    """Manueller Öffnungsgrad des EEV-Ventils."""
+
+    _attr_mode = NumberMode.BOX
+    _attr_icon = "mdi:valve"
+
+    def __init__(self, c) -> None:
+        super().__init__(c, "eev_a_manueller_oeffnungsgrad",
+                         "EEV A manueller Öffnungsgrad")
+        self.pin("number.wp_eev_a_manueller_oeffnungsgrad")
+
+        self._attr_native_min_value = 90
+        self._attr_native_max_value = 200
+        self._attr_native_step = 1
+        self._attr_native_unit_of_measurement = "Schritte"
+
+    @property
+    def native_value(self):
+        return self.coordinator.u(6663)
+
+    async def async_set_native_value(self, value: float) -> None:
+        value = int(round(value))
+
+        if not 90 <= value <= 200:
+            raise HomeAssistantError(
+                "EEV-Öffnungsgrad muss zwischen 90 und 200 liegen."
+            )
+
+        await self.coordinator.async_write(6663, value)
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEntitiesCallback) -> None:
     c = hass.data[DOMAIN][entry.entry_id]
-    add([ParamNumber(c, p, sc, u, mn, mx, lvl, name, desc)
+    add([EEVManualNumber(c)]
+        + [ParamNumber(c, p, sc, u, mn, mx, lvl, name, desc)
          for p, sc, u, mn, mx, lvl, grp, name, desc in P if lvl != "X"]
         + [PriceNumber(c, k, n, u, mx, st) for k, n, u, mx, st, _d in PRICES]
         + [PriceNumber(c, k, n, u, mx, st, mn, prefix="") for k, n, u, mn, mx, st, _d in HAUS]
