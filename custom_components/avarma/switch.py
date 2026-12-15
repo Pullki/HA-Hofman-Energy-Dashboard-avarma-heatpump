@@ -6,6 +6,7 @@ from homeassistant.components import logbook
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN, REG_ON
@@ -35,6 +36,30 @@ class RegSwitch(AvarmaEntity, SwitchEntity):
     async def async_turn_off(self, **kwargs) -> None:
         await self._set(0)
 
+class EEVHandbetriebSwitch(AvarmaEntity, SwitchEntity):
+    """Manuellen EEV-Handbetrieb aktivieren oder deaktivieren."""
+
+    _attr_icon = "mdi:valve"
+
+    def __init__(self, c) -> None:
+        super().__init__(c, "eev_handbetrieb", "EEV A Handbetrieb Freigabe")
+        self.pin("switch.wp_eev_a_handbetrieb_freigabe")
+
+    @property
+    def is_on(self):
+        value = self.coordinator.u(6662)
+        return None if value is None else value == 1
+
+    async def async_turn_on(self, **kwargs) -> None:
+        position = self.coordinator.u(4376)
+        if position is None:
+            raise HomeAssistantError("Aktuelle EEV-Position ist nicht verfügbar.")
+
+        await self.coordinator.async_write(6663, position)
+        await self.coordinator.async_write(6662, 1)
+
+    async def async_turn_off(self, **kwargs) -> None:
+        await self.coordinator.async_write(6662, 0)
 
 class UnlockSwitch(AvarmaEntity, SwitchEntity):
     """Benutzer-Freigabe: per Schalter (15 min). Techniker-Freigabe: nur per Code. Ausschalten sperrt sofort."""
@@ -218,6 +243,7 @@ class HinweisSwitch(AvarmaEntity, SwitchEntity):
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEntitiesCallback) -> None:
     c = hass.data[DOMAIN][entry.entry_id]
     add([
+        EEVHandbetriebSwitch(c),
         RegSwitch(c, "switch_ein", "Ein/Aus", REG_ON, "mdi:power"),
         RegSwitch(c, "nachtmodus", "Nachtmodus", addr(17), "mdi:weather-night"),
         UnlockSwitch(c, "benutzer_freigabe", "Benutzer-Freigabe", False),
