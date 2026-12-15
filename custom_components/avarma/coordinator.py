@@ -27,7 +27,7 @@ from .params import P as PARAMS, addr
 
 _LOGGER = logging.getLogger(__name__)
 
-FAST_BLOCKS = [(4096, 12), (4352, 50), (4608, 28)]
+FAST_BLOCKS = [(4096, 12), (4352, 50), (4608, 28), (6662, 2)]
 SLOW_BLOCKS = [  # (Intervall s, Blöcke)
     (900, [(8192, 60), (8252, 60), (8312, 29), (4864, 8)]),   # Parameter P00..P150, SG-Ready
     (300, [(5120, 60), (5180, 60), (5240, 60), (5300, 22)]),  # Energiezähler
