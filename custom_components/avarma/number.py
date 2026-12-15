@@ -192,15 +192,20 @@ class EEVManualNumber(AvarmaEntity, NumberEntity):
     def native_value(self):
         return self.coordinator.u(6663)
 
-    async def async_set_native_value(self, value: float) -> None:
-        value = int(round(value))
+async def async_set_native_value(self, value: float) -> None:
+    value = int(round(value))
 
-        if not 90 <= value <= 200:
-            raise HomeAssistantError(
-                "EEV-Öffnungsgrad muss zwischen 90 und 200 liegen."
-            )
+    if self.coordinator.u(6662) != 1:
+        raise HomeAssistantError(
+            "Bitte zuerst den EEV-Handbetrieb aktivieren."
+        )
 
-        await self.coordinator.async_write(6663, value)
+    if not 90 <= value <= 200:
+        raise HomeAssistantError(
+            "EEV-Öffnungsgrad muss zwischen 90 und 200 liegen."
+        )
+
+    await self.coordinator.async_write(6663, value)
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEntitiesCallback) -> None:
     c = hass.data[DOMAIN][entry.entry_id]
