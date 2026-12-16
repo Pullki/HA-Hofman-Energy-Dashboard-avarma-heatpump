@@ -18,6 +18,7 @@ from .const import BETRIEB, CONF_OUTDOOR_SENSOR, CONF_ROOM_SENSORS, DOMAIN, MODE
 from .coordinator import AvarmaCoordinator, period_key
 from .entity import AvarmaEntity
 from .params import P, addr, id_name
+from .eev_regler import get_eev_state
 
 T, F, V, A, H = (SensorDeviceClass.TEMPERATURE, SensorDeviceClass.FREQUENCY, SensorDeviceClass.VOLTAGE,
                  SensorDeviceClass.CURRENT, SensorDeviceClass.DURATION)
@@ -541,4 +542,39 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
     ents.append(CalcSensor(
         c, "fehlerspeicher", "Fehlerspeicher", lambda c: len(c.fault_history()),
         icon="mdi:history", attrs=lambda c: {"liste": c.fault_history(), "hinweise": c.fault_hints(c.fault_history())}))
+
+        for key, name, fn, unit, sclass, icon, pin_id in (
+        (
+            "eev_regler_status",
+            "EEV-Regler Status",
+            lambda c: c.eev_regler.status,
+            None,
+            None,
+            "mdi:information-outline",
+            "sensor.wp_eev_regler_status",
+        ),
+        (
+            "eev_soll_ist_abweichung",
+            "EEV Soll-Ist Abweichung",
+            lambda c: abs(c.u(4376) - c.u(6663))
+            if c.u(4376) is not None and c.u(6663) is not None
+            else None,
+            "P",
+            MS,
+            "mdi:delta",
+            "sensor.wp_eev_soll_ist_abweichung",
+        ),
+        (
+            "eev_korrektur",
+            "EEV Korrektur (Regler)",
+            lambda c: get_eev_state(c).get("korr"),
+            "P",
+            MS,
+            "mdi:tune",
+            "sensor.wp_eev_korrektur",
+        ),
+    ):
+        ent = CalcSensor(c, key, name, fn, unit, None, sclass, icon, prec=0)
+        ent.pin(pin_id)
+        ents.append(ent)
     add(ents)
