@@ -543,7 +543,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
         c, "fehlerspeicher", "Fehlerspeicher", lambda c: len(c.fault_history()),
         icon="mdi:history", attrs=lambda c: {"liste": c.fault_history(), "hinweise": c.fault_hints(c.fault_history())}))
 
-        for key, name, fn, unit, sclass, icon, pin_id in (
+    for key, name, fn, unit, sclass, icon, pin_id in (
         (
             "eev_regler_status",
             "EEV-Regler Status",
