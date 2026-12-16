@@ -16,6 +16,7 @@ from .const import DOMAIN
 from .einsparung import HAUS, PRICES
 from .entity import AvarmaEntity
 from .params import P, addr, id_name
+from .eev_regler import EEV_NUMBERS, get_eev_state
 
 
 class ParamNumber(AvarmaEntity, NumberEntity):
@@ -207,11 +208,35 @@ async def async_set_native_value(self, value: float) -> None:
 
     await self.coordinator.async_write(6663, value)
 
+class EEVParamNumber(AvarmaEntity, NumberEntity):
+    _attr_mode = NumberMode.BOX
+
+    def __init__(self, c, key, name, mn, mx, step, unit, icon) -> None:
+        super().__init__(c, f"eev_{key}", name)
+        self.key = key
+        self.pin(f"number.wp_eev_{key}")
+        self._attr_native_min_value, self._attr_native_max_value = mn, mx
+        self._attr_native_step, self._attr_native_unit_of_measurement = step, unit
+        self._attr_icon = icon
+    @property
+    def available(self) -> bool:
+        return True
+
+    @property
+    def native_value(self):
+        return get_eev_state(self.coordinator).get(self.key)
+
+    async def async_set_native_value(self, value: float) -> None:
+        get_eev_state(self.coordinator)[self.key] = value
+        self.coordinator._store.async_delay_save(lambda: self.coordinator.acc, 5)
+        self.async_write_ha_state()
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEntitiesCallback) -> None:
     c = hass.data[DOMAIN][entry.entry_id]
     add([EEVManualNumber(c)]
         + [ParamNumber(c, p, sc, u, mn, mx, lvl, name, desc)
          for p, sc, u, mn, mx, lvl, grp, name, desc in P if lvl != "X"]
+        + [EEVParamNumber(c, k, n, mn, mx, st, u, ic) for k, n, mn, mx, st, u, ic, _d in EEV_NUMBERS]
         + [PriceNumber(c, k, n, u, mx, st) for k, n, u, mx, st, _d in PRICES]
         + [PriceNumber(c, k, n, u, mx, st, mn, prefix="") for k, n, u, mn, mx, st, _d in HAUS]
         + [RegelSollNumber(c, "regelung_raum_soll", "Regelung Raum-Soll", "soll", 22.0, 15, 26, 0.1, "°C", "mdi:home-thermometer"),
