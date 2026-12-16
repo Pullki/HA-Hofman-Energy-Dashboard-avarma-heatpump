@@ -8,6 +8,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from .eev_regler import REG_EEV_HAND, get_eev_state
 
 from .const import DOMAIN, REG_ON
 from .entity import AvarmaEntity
@@ -68,6 +69,37 @@ class EEVHandbetriebSwitch(AvarmaEntity, SwitchEntity):
 
     async def async_turn_off(self, **kwargs) -> None:
         await self.coordinator.async_write(6662, 0)
+
+class EEVReglerSwitch(AvarmaEntity, SwitchEntity):
+    """Aktiviert oder deaktiviert den automatischen EEV-Regler."""
+
+    _attr_icon = "mdi:valve"
+
+    def __init__(self, c) -> None:
+        super().__init__(c, "eev_regler_aktiv", "EEV-Regler aktiv")
+        self.pin("switch.wp_eev_regler_aktiv")
+
+    @property
+    def available(self) -> bool:
+        return True
+
+    @property
+    def is_on(self) -> bool:
+        return bool(get_eev_state(self.coordinator).get("on"))
+
+    async def async_turn_on(self, **kwargs) -> None:
+        get_eev_state(self.coordinator)["on"] = True
+        self.coordinator._store.async_delay_save(lambda: self.coordinator.acc, 5)
+        self.async_write_ha_state()
+
+    async def async_turn_off(self, **kwargs) -> None:
+        get_eev_state(self.coordinator)["on"] = False
+        self.coordinator._store.async_delay_save(lambda: self.coordinator.acc, 5)
+        if self.coordinator.u(REG_EEV_HAND) == 1:
+            await self.coordinator.async_write(REG_EEV_HAND, 0, wer="EEV-Regler")
+        self.coordinator.eev_regler.status = "Maschinen-Automatik: Regler aus"
+        self.async_write_ha_state()
+
 
 class UnlockSwitch(AvarmaEntity, SwitchEntity):
     """Benutzer-Freigabe: per Schalter (15 min). Techniker-Freigabe: nur per Code. Ausschalten sperrt sofort."""
@@ -263,4 +295,5 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
         UebergangSwitch(c, "uebergangszeit", "Übergangszeit"),
         HinweisSwitch(c, "uz_hinweis", "Übergangszeit Hinweis bestätigt"),
         StufenSwitch(c, "uz_kompressor_stufen", "Kompressor-Stufen"),
+        EEVReglerSwitch(c),
     ])
