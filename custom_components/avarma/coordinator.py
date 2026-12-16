@@ -23,6 +23,8 @@ from .const import (
 )
 from .modbus import AvarmaModbus, ModbusError
 from . import const as _const
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from .eev_regler import EEVRegler, REG_EEV_HAND, get_eev_state
 from .params import P as PARAMS, addr
 
 _LOGGER = logging.getLogger(__name__)
@@ -122,6 +124,10 @@ class AvarmaCoordinator(DataUpdateCoordinator[dict[int, int]]):
         self._uz_einst: dict[str, Any] = {}  # Einstellungen der Übergangszeit, deren Protokoll noch aussteht
         self._uz_einst_cb = None
         self.rg_info: dict[str, Any] = {}  # Status der eigenen Regelung (für Sensoren)  # unique_id -> gewünschte Entity-ID (siehe AvarmaEntity.pin)
+        self.eev_regler = EEVRegler(self)
+        entry.async_on_unload(
+            hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self._async_eev_shutdown)
+        )
         self._last_ts: float | None = None
         self._last_nonzero = 0.0
         self.faults: list[str] | None = None
@@ -145,6 +151,11 @@ class AvarmaCoordinator(DataUpdateCoordinator[dict[int, int]]):
         self._kb_mittel: dict[str, list] = {}  # je Kennwert: (ts, Wert) der letzten 5 min
         self._kk_stoer = 0.0  # monotonic: zuletzt Abtauen/Ölrückführung/Kühlen
         self._saved_at = 0.0
+
+    async def _async_eev_shutdown(self, _event: Any) -> None:
+        if self.u(REG_EEV_HAND) == 1:
+            self.eev_regler.status = "Maschinen-Automatik: HA Neustart"
+            await self.async_write(REG_EEV_HAND, 0, wer="EEV-Regler")
 
     # ------------------------------------------------------------ Register
     def u(self, addr: int) -> int | None:
@@ -177,6 +188,7 @@ class AvarmaCoordinator(DataUpdateCoordinator[dict[int, int]]):
                     _LOGGER.debug("Langsamer Block %s: %s", blocks[0], err)
                     self._slow_due[i] = mono + 30
         self._update_derived()
+        await self.eev_regler.async_step(time.time(), mono)
         return self.regs
 
     async def async_write(self, addr: int, value: int, reread: tuple[int, int] | None = None, wer: str = "Hand") -> None:
