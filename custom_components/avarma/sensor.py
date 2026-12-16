@@ -574,7 +574,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
             "sensor.wp_eev_korrektur",
         ),
     ):
-        ent = CalcSensor(c, key, name, fn, unit, None, sclass, icon, prec=0)
+        ent = CalcSensor(c, key, name, fn, unit, None, sclass, icon, prec=0 if unit else None)
         ent.pin(pin_id)
         ents.append(ent)
     add(ents)
