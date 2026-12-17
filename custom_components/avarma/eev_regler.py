@@ -35,6 +35,7 @@ TREND_HOLD = 0.3      # K/min: Korrektur pausiert, wenn SC Richtung Ziel läuft
 HZ_FALL = 8.0         # Hz/min: fällt Frequenz schneller, Korrektur einfrieren
 SC_SCHUTZ_MAX = 8.0   # K: Überhitzungsschutz sperrt Öffnen nur unterhalb dieser SC
 SCHREIB_SCHWELLE = 2  # Sollwert nur schreiben bei Änderung >= 2 Schritte
+SC_HZ_SPREIZUNG = 1.0 # K: ±1,0 K Anpassung zwischen Teillast (35 Hz) und Volllast (80 Hz); 0.0 = fest
 WATCHDOG_DIFF = 45    # P: Abweichung für Watchdog
 WATCHDOG_S = 600      # s: 10 Minuten Abweichung -> Abschaltung
 
@@ -97,6 +98,16 @@ class EEVRegler:
                 return round(y0 + (y1 - y0) * (hz - x0) / (x1 - x0), 1)
         return round(pts[-1][1], 1)
 
+    def _ziel_sc(self, hz: float, basis: float) -> float:
+        """Passt die Ziel-Unterkühlung optional sanft an die Verdichterfrequenz an."""
+        if SC_HZ_SPREIZUNG <= 0:
+            return basis
+        # 55 Hz = Basiswert; 35 Hz = Basis - Spreizung; 80 Hz = Basis + Spreizung
+        faktor = max(min((hz - 55.0) / 25.0, 1.0), -1.0)
+        ziel = basis + faktor * SC_HZ_SPREIZUNG
+        return round(max(min(ziel, 14.0), 3.0), 2)
+
+    
     async def async_step(self, ts: float, mono: float) -> None:
         """Wird bei jedem Coordinator-Update aufgerufen."""
         st = get_eev_state(self.c)
@@ -140,7 +151,8 @@ class EEVRegler:
 
         p30, p40, p50, p60, p80 = (float(st[k]) for k in ("ff_30", "ff_40", "ff_50", "ff_60", "ff_80"))
         punkte_ok = POS_MIN <= p30 <= p40 <= p50 <= p60 <= p80 <= POS_MAX
-        sc_soll = float(st["ziel_unterkuehlung"])
+        sc_basis = float(st["ziel_unterkuehlung"])
+        sc_soll = self._ziel_sc(float(hz), sc_basis) if hz is not None else sc_basis
         sh_min = float(st["sh_min"])
 
         stoerung = bool(self.c.fault_list())
@@ -153,7 +165,7 @@ class EEVRegler:
             grund = "Regler aus"
         elif not punkte_ok:
             grund = f"Stützpunkte unplausibel ({POS_MIN}-{POS_MAX} P)"
-        elif not (3.0 <= sc_soll <= 14.0):
+        elif not (3.0 <= sc_basis <= 14.0):
             grund = "Ziel-Unterkühlung außerhalb 3-14 K"
         elif sh_min < 0.5:
             grund = "Überhitzung-Minimum unter 0,5 K"
