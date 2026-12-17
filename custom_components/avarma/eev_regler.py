@@ -48,6 +48,7 @@ EEV_NUMBERS: list[tuple[str, str, float, float, float, str, str, float]] = [
     ("ff_80", "EEV Vorsteuerung bei 80 Hz", 90, 200, 1, "P", "mdi:valve", 0),
     ("ziel_unterkuehlung", "EEV Ziel-Unterkühlung", 0, 15, 0.1, "K", "mdi:thermometer-lines", 0),
     ("sh_min", "EEV Überhitzung Minimum (Schutz)", 0, 3, 0.1, "K", "mdi:shield-alert-outline", 0),
+    ("sc_hz_spreizung", "EEV Unterkühlung Frequenz-Spreizung", 0, 3, 0.1, "K", "mdi:arrow-expand-horizontal", 0.0),
 ]
 
 
@@ -98,14 +99,14 @@ class EEVRegler:
                 return round(y0 + (y1 - y0) * (hz - x0) / (x1 - x0), 1)
         return round(pts[-1][1], 1)
 
-    def _ziel_sc(self, hz: float, basis: float) -> float:
-        """Passt die Ziel-Unterkühlung optional sanft an die Verdichterfrequenz an."""
-        if SC_HZ_SPREIZUNG <= 0:
+    def _ziel_sc(self, hz: float, basis: float, spreizung: float) -> float:
+        """Passt die Ziel-Unterkühlung optional an die Verdichterfrequenz an."""
+        if spreizung <= 0:
             return basis
-        # 55 Hz = Basiswert; 35 Hz = Basis - Spreizung; 80 Hz = Basis + Spreizung
         faktor = max(min((hz - 55.0) / 25.0, 1.0), -1.0)
-        ziel = basis + faktor * SC_HZ_SPREIZUNG
+        ziel = basis + faktor * spreizung
         return round(max(min(ziel, 14.0), 3.0), 2)
+
 
     
     async def async_step(self, ts: float, mono: float) -> None:
@@ -152,7 +153,8 @@ class EEVRegler:
         p30, p40, p50, p60, p80 = (float(st[k]) for k in ("ff_30", "ff_40", "ff_50", "ff_60", "ff_80"))
         punkte_ok = POS_MIN <= p30 <= p40 <= p50 <= p60 <= p80 <= POS_MAX
         sc_basis = float(st["ziel_unterkuehlung"])
-        sc_soll = self._ziel_sc(float(hz), sc_basis) if hz is not None else sc_basis
+        sc_spreizung = float(st.get("sc_hz_spreizung", 0.0))
+        sc_soll = self._ziel_sc(float(hz), sc_basis, sc_spreizung) if hz is not None else sc_basis
         sh_min = float(st["sh_min"])
 
         stoerung = bool(self.c.fault_list())
