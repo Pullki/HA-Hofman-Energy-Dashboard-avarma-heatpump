@@ -570,6 +570,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
             lambda c: c.eev_regler._ziel_sc(
                 float(c.u(4373)),
                 float(get_eev_state(c).get("ziel_unterkuehlung", 0)),
+                float(get_eev_state(c).get("sc_hz_spreizung", 0)),
             )
             if c.u(4373) is not None
             else None,
@@ -578,6 +579,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
             "mdi:target-variant",
             "sensor.wp_eev_ziel_unterkuehlung_aktuell",
         ),
+
         (
             "eev_korrektur",
             "EEV Korrektur (Regler)",
