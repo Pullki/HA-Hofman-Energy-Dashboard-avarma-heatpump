@@ -565,6 +565,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
             "sensor.wp_eev_soll_ist_abweichung",
         ),
         (
+            "eev_ziel_unterkuehlung_aktuell",
+            "EEV Ziel-Unterkühlung aktuell",
+            lambda c: c.eev_regler._ziel_sc(
+                float(c.u(4373)),
+                float(get_eev_state(c).get("ziel_unterkuehlung", 0)),
+            )
+            if c.u(4373) is not None
+            else None,
+            "K",
+            MS,
+            "mdi:target-variant",
+            "sensor.wp_eev_ziel_unterkuehlung_aktuell",
+        ),
+        (
             "eev_korrektur",
             "EEV Korrektur (Regler)",
             lambda c: get_eev_state(c).get("korr"),
@@ -574,7 +588,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
             "sensor.wp_eev_korrektur",
         ),
     ):
-        ent = CalcSensor(c, key, name, fn, unit, None, sclass, icon, prec=0 if unit else None)
+        ent = CalcSensor(c, key, name, fn, unit, None, sclass, icon, prec=1 if unit == "K" else (0 if unit else None))
         ent.pin(pin_id)
         ents.append(ent)
     add(ents)
