@@ -565,19 +565,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
             "sensor.wp_eev_soll_ist_abweichung",
         ),
         (
-            "eev_ziel_unterkuehlung_aktuell",
-            "EEV Ziel-Unterkühlung aktuell",
-            lambda c: c.eev_regler._ziel_sc(
+            "eev_ziel_ueberhitzung_aktuell",
+            "EEV Ziel-Überhitzung aktuell",
+            lambda c: c.eev_regler._ziel_sh(
                 float(c.u(4373)),
-                float(get_eev_state(c).get("ziel_unterkuehlung", 0)),
-                float(get_eev_state(c).get("sc_hz_spreizung", 0)),
+                float(get_eev_state(c).get("ziel_ueberhitzung", 2.0)),
+                float(get_eev_state(c).get("sh_hz_spreizung", 0.0)),
             )
             if c.u(4373) is not None
             else None,
             "K",
             MS,
             "mdi:target-variant",
-            "sensor.wp_eev_ziel_unterkuehlung_aktuell",
+            "sensor.wp_eev_ziel_ueberhitzung_aktuell",
         ),
 
         (
