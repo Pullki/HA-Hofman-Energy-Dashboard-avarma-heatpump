@@ -1,12 +1,9 @@
-"""EEV-Regler für Hofman/Avarma Wärmepumpen (EEV A über Testblock 0x1A00)."""
+"""EEV-Regler für Hofman/Avarma Wärmepumpen (Führungsgröße: Überhitzung Ts - TL)."""
 
 from __future__ import annotations
 
 import logging
-import time
 from typing import TYPE_CHECKING, Any
-
-from homeassistant.core import HomeAssistant
 
 if TYPE_CHECKING:
     from .coordinator import AvarmaCoordinator
@@ -17,7 +14,7 @@ _LOGGER = logging.getLogger(__name__)
 REG_EEV_HAND = 6662   # 0x1A00 + 6: Handbetrieb Freigabe (0/1)
 REG_EEV_SOLL = 6663   # 0x1A00 + 7: Manueller Öffnungsgrad (0-500 P)
 
-# Konstanten aus dem YAML-Regler
+# Konstanten
 POS_MIN = 90          # kleinste erlaubte Position (nicht unter P64)
 POS_MAX = 200         # größte erlaubte Position
 KORR_MIN = -30        # untere Grenze der gelernten Korrektur
@@ -25,17 +22,14 @@ KORR_MAX = 60         # obere Grenze der gelernten Korrektur
 HZ_MIN = 25           # Regelung erst ab dieser Verdichterfrequenz
 ANLAUF_MIN = 5.0      # Minuten Wartezeit nach Verdichterstart und Abtauende
 HEISSGAS_MAX = 90.0   # °C, darüber wird das EEV geöffnet
-KP = 1.5              # Schritte je K Regelabweichung und Minute
+KP = 2.0              # Schritte je K Überhitzungs-Abweichung und Minute
 MAX_SCHRITT = 4       # max. Korrekturschritt je Minute
-TOTBAND = 0.7         # K Totband um die Ziel-Unterkühlung
-SH_HYST = 0.3         # K: Öffnen erst bei Überhitzung >= Minimum + Hysterese
+TOTBAND = 0.3         # K Totband um die Ziel-Überhitzung
 RATE_AUF = 3          # max. Öffnen je Minute (Schritte)
 RATE_ZU = 10          # max. Schließen je Minute (Schritte)
-TREND_HOLD = 0.3      # K/min: Korrektur pausiert, wenn SC Richtung Ziel läuft
+TREND_HOLD = 0.2      # K/min: Korrektur pausiert, wenn SH schon Richtung Ziel läuft
 HZ_FALL = 8.0         # Hz/min: fällt Frequenz schneller, Korrektur einfrieren
-SC_SCHUTZ_MAX = 8.0   # K: Überhitzungsschutz sperrt Öffnen nur unterhalb dieser SC
 SCHREIB_SCHWELLE = 2  # Sollwert nur schreiben bei Änderung >= 2 Schritte
-SC_HZ_SPREIZUNG = 1.0 # K: ±1,0 K Anpassung zwischen Teillast (35 Hz) und Volllast (80 Hz); 0.0 = fest
 WATCHDOG_DIFF = 45    # P: Abweichung für Watchdog
 WATCHDOG_S = 600      # s: 10 Minuten Abweichung -> Abschaltung
 
@@ -46,11 +40,10 @@ EEV_NUMBERS: list[tuple[str, str, float, float, float, str, str, float]] = [
     ("ff_50", "EEV Vorsteuerung bei 50 Hz", 90, 200, 1, "P", "mdi:valve", 0),
     ("ff_60", "EEV Vorsteuerung bei 60 Hz", 90, 200, 1, "P", "mdi:valve", 0),
     ("ff_80", "EEV Vorsteuerung bei 80 Hz", 90, 200, 1, "P", "mdi:valve", 0),
-    ("ziel_unterkuehlung", "EEV Ziel-Unterkühlung", 0, 15, 0.1, "K", "mdi:thermometer-lines", 0),
-    ("sh_min", "EEV Überhitzung Minimum (Schutz)", 0, 3, 0.1, "K", "mdi:shield-alert-outline", 0),
-    ("sc_hz_spreizung", "EEV Unterkühlung Frequenz-Spreizung", 0, 3, 0.1, "K", "mdi:arrow-expand-horizontal", 0.0),
+    ("ziel_ueberhitzung", "EEV Ziel-Überhitzung", 0.5, 10.0, 0.1, "K", "mdi:thermometer-check", 2.0),
+    ("sh_min", "EEV Überhitzung Minimum (Schutz)", 0.3, 5.0, 0.1, "K", "mdi:shield-alert-outline", 0.6),
+    ("sh_hz_spreizung", "EEV Überhitzung Frequenz-Spreizung", 0.0, 3.0, 0.1, "K", "mdi:arrow-expand-horizontal", 0.0),
 ]
-
 
 def get_eev_state(c: AvarmaCoordinator) -> dict[str, Any]:
     """Liefert das persistente EEV-Regler-Dictionary aus coordinator.acc."""
@@ -59,12 +52,13 @@ def get_eev_state(c: AvarmaCoordinator) -> dict[str, Any]:
     for key, *_rest, default in EEV_NUMBERS:
         st.setdefault(key, default)
     st.setdefault("korr", 0)
-    st.setdefault("sc_alt", -99.0)
+    st.setdefault("sh_alt", -99.0)
     st.setdefault("hz_alt", -99.0)
     st.setdefault("abtau_ende_ts", 0.0)
     return st
+
 class EEVRegler:
-    """Kapselt die Regel- und Schutzlogik für das EEV-Ventil."""
+    """Kapselt die Regel- und Schutzlogik für das EEV-Ventil (Führungsgröße: Überhitzung)."""
 
     def __init__(self, c: AvarmaCoordinator) -> None:
         self.c = c
@@ -73,11 +67,12 @@ class EEVRegler:
         self._abt_alt: bool = False
         self._wd_start: float | None = None
         self.status: str = "Maschinen-Automatik: Initialisierung"
+        self.reset_trends()
 
     def reset_trends(self) -> None:
         """Setzt die gespeicherten Trendwerte nach einem Neustart zurück."""
         st = get_eev_state(self.c)
-        st["sc_alt"] = -99.0
+        st["sh_alt"] = -99.0
         st["hz_alt"] = -99.0
 
     def _interp_ff(self, hz: float, st: dict[str, Any]) -> float:
@@ -99,16 +94,14 @@ class EEVRegler:
                 return round(y0 + (y1 - y0) * (hz - x0) / (x1 - x0), 1)
         return round(pts[-1][1], 1)
 
-    def _ziel_sc(self, hz: float, basis: float, spreizung: float) -> float:
-        """Passt die Ziel-Unterkühlung optional an die Verdichterfrequenz an."""
+    def _ziel_sh(self, hz: float, basis: float, spreizung: float) -> float:
+        """Passt die Ziel-Überhitzung optional an die Verdichterfrequenz an."""
         if spreizung <= 0:
             return basis
         faktor = max(min((hz - 55.0) / 25.0, 1.0), -1.0)
         ziel = basis + faktor * spreizung
-        return round(max(min(ziel, 14.0), 3.0), 2)
+        return round(max(min(ziel, 10.0), 0.5), 2)
 
-
-    
     async def async_step(self, ts: float, mono: float) -> None:
         """Wird bei jedem Coordinator-Update aufgerufen."""
         st = get_eev_state(self.c)
@@ -126,7 +119,7 @@ class EEVRegler:
         else:
             self._komp_start_ts = None
 
-        # 2. Watchdog prüfen (Abweichung > 45 P für 10 Min im Handbetrieb)
+        # 2. Watchdog prüfen
         hand_aktiv = self.c.u(REG_EEV_HAND) == 1
         ist = self.c.u(4376)
         soll = self.c.u(REG_EEV_SOLL)
@@ -145,16 +138,15 @@ class EEVRegler:
 
         # 3. Messwerte & Parameter prüfen
         hz = self.c.u(4373)
-        td, ts_gas, ty, tl, th = (self.c._t10(r) for r in (4359, 4361, 4364, 4385, 4386))
-        sc = None if (th is None or ty is None) else round(th - ty, 2)
+        td, ts_gas, _ty, tl, _th = (self.c._t10(r) for r in (4359, 4361, 4364, 4385, 4386))
         sh = None if (ts_gas is None or tl is None) else round(ts_gas - tl, 2)
         hg = td
 
         p30, p40, p50, p60, p80 = (float(st[k]) for k in ("ff_30", "ff_40", "ff_50", "ff_60", "ff_80"))
         punkte_ok = POS_MIN <= p30 <= p40 <= p50 <= p60 <= p80 <= POS_MAX
-        sc_basis = float(st["ziel_unterkuehlung"])
-        sc_spreizung = float(st.get("sc_hz_spreizung", 0.0))
-        sc_soll = self._ziel_sc(float(hz), sc_basis, sc_spreizung) if hz is not None else sc_basis
+        sh_basis = float(st["ziel_ueberhitzung"])
+        sh_spreizung = float(st.get("sh_hz_spreizung", 0.0))
+        sh_soll = self._ziel_sh(float(hz), sh_basis, sh_spreizung) if hz is not None else sh_basis
         sh_min = float(st["sh_min"])
 
         stoerung = bool(self.c.fault_list())
@@ -162,16 +154,16 @@ class EEVRegler:
         laeuft_min = (mono - self._komp_start_ts) / 60.0 if self._komp_start_ts else 0.0
         abtau_min = (ts - float(st["abtau_ende_ts"])) / 60.0 if st["abtau_ende_ts"] else 9999.0
 
-        # 4. Freigabe-Prüfung (sofortige Rückgabe an Maschine bei Bedingungsverletzung)
+        # 4. Freigabe-Prüfung
         if not st["on"]:
             grund = "Regler aus"
         elif not punkte_ok:
             grund = f"Stützpunkte unplausibel ({POS_MIN}-{POS_MAX} P)"
-        elif not (3.0 <= sc_basis <= 14.0):
-            grund = "Ziel-Unterkühlung außerhalb 3-14 K"
-        elif sh_min < 0.5:
-            grund = "Überhitzung-Minimum unter 0,5 K"
-        elif None in (hz, sc, sh, hg, ist):
+        elif not (0.5 <= sh_basis <= 10.0):
+            grund = "Ziel-Überhitzung außerhalb 0,5-10 K"
+        elif sh_min < 0.3 or sh_min >= sh_basis:
+            grund = "Überhitzung-Minimum unplausibel"
+        elif None in (hz, sh, hg, ist):
             grund = "Messwerte ungültig"
         elif not running:
             grund = "Verdichter aus"
@@ -199,24 +191,27 @@ class EEVRegler:
                 self.reset_trends()
             return
 
-        # 5. Regelberechnung nur im 60-Sekunden-Takt ausführen
+        # 5. Regelberechnung im 60-Sekunden-Takt (Führungsgröße: Überhitzung Ts - TL)
         if mono - self._last_takt < 60.0:
             return
         self._last_takt = mono
 
         ff = self._interp_ff(float(hz), st)
         korr = int(st["korr"])
-        sc_alt = float(st["sc_alt"])
-        hz_alt = float(st["hz_alt"])
-        sc_trend = 0.0 if sc_alt < -50.0 else (sc - sc_alt)
+        sh_alt = float(st.get("sh_alt", -99.0))
+        hz_alt = float(st.get("hz_alt", -99.0))
+        sh_trend = 0.0 if sh_alt < -50.0 else (sh - sh_alt)
         hz_trend = 0.0 if hz_alt < -50.0 else (float(hz) - hz_alt)
-        err = sc - sc_soll
+        err = sh - sh_soll  # > 0: Überhitzung zu hoch -> öffnen; < 0: zu niedrig -> schließen
 
         if hg > HEISSGAS_MAX:
             dkorr_roh = MAX_SCHRITT
-        elif err > TOTBAND and (sh >= sh_min + SH_HYST or sc >= SC_SCHUTZ_MAX) and sc_trend > -TREND_HOLD:
+        elif sh < sh_min:
+            # Schutz: Überhitzung unter Minimum -> aktiv schließen
+            dkorr_roh = -MAX_SCHRITT
+        elif err > TOTBAND and sh_trend > -TREND_HOLD:
             dkorr_roh = min(max(int(round((err - TOTBAND) * KP)), 1), MAX_SCHRITT)
-        elif err < -TOTBAND and sc_trend < TREND_HOLD:
+        elif err < -TOTBAND and sh_trend < TREND_HOLD:
             dkorr_roh = max(min(int(round((err + TOTBAND) * KP)), -1), -MAX_SCHRITT)
         else:
             dkorr_roh = 0
@@ -227,16 +222,15 @@ class EEVRegler:
 
         ziel_alt = float(soll) if (hand_aktiv and soll is not None) else float(ist)
         ziel_soll = max(min(ff + korr_neu, POS_MAX), POS_MIN)
-        max_plus = 0 if (sh < sh_min and sc < SC_SCHUTZ_MAX) else RATE_AUF
+        max_plus = 0 if sh < sh_min else RATE_AUF
         ziel_neu = int(round(min(max(ziel_soll, ziel_alt - RATE_ZU), ziel_alt + max_plus)))
 
-        # Übernahme ohne Sprung
         if not hand_aktiv:
             await self.c.async_write(REG_EEV_SOLL, int(round(ist)), wer="EEV-Regler")
             await self.c.async_write(REG_EEV_HAND, 1, wer="EEV-Regler")
 
         st["korr"] = korr_neu
-        st["sc_alt"] = sc
+        st["sh_alt"] = sh
         st["hz_alt"] = float(hz)
 
         if abs(ziel_neu - ziel_alt) >= SCHREIB_SCHWELLE:
@@ -244,9 +238,10 @@ class EEVRegler:
 
         if hz_trend < -HZ_FALL:
             self.status = "Regelt (Verdichter fährt herunter)"
-        elif sh < sh_min and sc < SC_SCHUTZ_MAX:
-            self.status = "Regelt (Öffnen gesperrt, Überhitzung)"
+        elif sh < sh_min:
+            self.status = "Regelt (Schutz Überhitzung: schließt)"
         elif hg > HEISSGAS_MAX:
-            self.status = "Regelt (Schutz Heißgas)"
+            self.status = "Regelt (Schutz Heißgas: öffnet)"
         else:
-            self.status = "Regelt"
+            self.status = "Regelt (Überhitzung)"
+
